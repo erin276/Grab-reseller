@@ -1,0 +1,25 @@
+# Render Blueprint for Grab. Values for the keys below are entered in the
+# Render dashboard (sync: false). Do not put secret values in this file.
+services:
+  - type: web
+    name: grab-reseller
+    runtime: node
+    plan: free
+    region: ohio
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: COMPSNIPER_API_KEY
+        sync: false
+      - key: ETSY_KEYSTRING
+        sync: false
+      - key: ETSY_SHARED_SECRET
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
