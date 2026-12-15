@@ -1,6 +1,6 @@
-import { isHeic, MAX_PHOTO_EDGE } from "../../shared/photos";
+import { isHeic, JPEG_QUALITY, MAX_PHOTO_EDGE } from "../../shared/photos";
 
-export { MAX_PHOTO_EDGE };
+export { JPEG_QUALITY, MAX_PHOTO_EDGE };
 
 export async function compressImage(file: File, maxEdge = MAX_PHOTO_EDGE): Promise<string> {
   const bitmap = await loadBitmap(file);
@@ -84,12 +84,19 @@ async function decodeWithImageElement(file: File): Promise<ImageBitmap> {
 function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
   const attempt = (quality: number) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality));
+  const usable = (blob: Blob | null): blob is Blob => Boolean(blob && blob.size > 0 && (!blob.type || blob.type === "image/jpeg"));
   return (async () => {
-    for (const quality of [0.8, 0.68]) {
-      const blob = await attempt(quality);
-      if (blob && blob.size > 0 && (!blob.type || blob.type === "image/jpeg")) return blob;
+    const first = await attempt(JPEG_QUALITY);
+    if (!usable(first)) {
+      const second = await attempt(0.72);
+      if (usable(second)) return second;
+      throw new Error("This phone couldn't prepare the photo. Try the camera button again.");
     }
-    throw new Error("This phone couldn't prepare the photo. Try the camera button again.");
+    if (first.size > 900_000) {
+      const smaller = await attempt(0.72);
+      if (usable(smaller) && smaller.size < first.size) return smaller;
+    }
+    return first;
   })();
 }
 

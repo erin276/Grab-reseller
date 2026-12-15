@@ -156,6 +156,10 @@ label.field input, .cost input {
 .film button.on { border-color: var(--green); }
 
 .seconds { font-size: 3rem; font-weight: 800; margin: 8px 0; letter-spacing: -0.04em; }
+.phases { list-style: none; padding: 0; margin: 8px 0 4px; }
+.phases li { font-size: 1.05rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
+.phases li.now { color: var(--ink); font-size: 1.2rem; }
+.phases li.done { color: var(--green-deep); }
 .center-copy { padding-top: 12vh; }
 
 .stage { margin: 8px 0 14px; }

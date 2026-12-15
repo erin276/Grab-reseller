@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SHELF_COMP_CAP } from "../../../shared/limits";
 import { knownText, money } from "../../../shared/money";
 import { itemQuote } from "../../../shared/profit";
 import type { MarketName, MarketSnapshot, ResultItem } from "../../../shared/types";
@@ -45,8 +46,12 @@ function unavailable(item: ResultItem, source: MarketName): MarketSnapshot {
 export function Results({ record, onBack, onChange }: { record: ScanRecord; onBack: () => void; onChange: (record: ScanRecord) => void }) {
   const grabs = useMemo(() => grabsOf(record), [record]);
   const grabIds = new Set(grabs.map((item) => item.id));
-  const maybe = record.items.filter((item) => !grabIds.has(item.id) && !item.checked && item.couldClear);
-  const skipped = record.items.filter((item) => !grabIds.has(item.id) && !maybe.some((itemMaybe) => itemMaybe.id === item.id));
+  const compCap = record.compCap ?? SHELF_COMP_CAP;
+  const shelf = record.mode === "shelf";
+  const closer = shelf ? record.items.filter((item) => item.needsCloser && !grabIds.has(item.id)) : [];
+  const maybe = shelf ? record.items.filter((item) => !grabIds.has(item.id) && !item.checked && !item.needsCloser) : [];
+  const skipped = shelf ? record.items.filter((item) => !grabIds.has(item.id) && item.checked && !item.needsCloser) : [];
+  const checkedAny = record.items.some((item) => item.checked);
   const ranks = new Map(grabs.map((item, index) => [item.id, index + 1]));
   const [activeId, setActiveId] = useState(grabs[0]?.id || record.items[0]?.id || "");
   const [imageIndex, setImageIndex] = useState(record.items.find((item) => item.id === activeId)?.imageIndex || 0);
@@ -180,7 +185,13 @@ export function Results({ record, onBack, onChange }: { record: ScanRecord; onBa
           </dl>
         </section>
       ) : (
-        <h1>{grabs.length ? "Grab these" : `Nothing clears ${money(record.settings.threshold)} net`}</h1>
+        <h1>
+          {grabs.length
+            ? "Grab these"
+            : checkedAny
+              ? `Nothing clears ${money(record.settings.threshold)} net`
+              : "Here's what was on the shelf"}
+        </h1>
       )}
       {photo && showPhoto ? (
         <div className="stage">
@@ -230,6 +241,9 @@ export function Results({ record, onBack, onChange }: { record: ScanRecord; onBa
       ) : (
         <p className="help">This saved scan doesn't have its photo anymore. Positions are still written on each item.</p>
       )}
+      {record.mode === "shelf" ? (
+        <p className="help">Sold lookups are capped at {compCap} per scan. A repeat uses a saved price.</p>
+      ) : null}
       {checkError ? <p className="banner bad">{checkError}</p> : null}
       <div className="stack">
         {grabs.map((item) => (
@@ -262,9 +276,23 @@ export function Results({ record, onBack, onChange }: { record: ScanRecord; onBa
           setRef={() => undefined}
         />
       ) : null}
+      {closer.length ? (
+        <details className="skipped" open={grabs.length === 0}>
+          <summary>Get closer ({closer.length})</summary>
+          <p className="help">These are on the shelf, but the title or brand isn't readable. The rest of the scan still stands.</p>
+          {closer.map((item) => (
+            <div className="skip-row" key={item.id}>
+              <strong>{item.title}</strong>
+              <p>{item.position}</p>
+              <p>Get closer to read the title or brand.</p>
+            </div>
+          ))}
+        </details>
+      ) : null}
       {maybe.length ? (
         <details className="skipped" open>
-          <summary>Might clear — not checked yet ({maybe.length})</summary>
+          <summary>Not checked ({maybe.length})</summary>
+          <p className="help">Automatic sold lookups stop at {compCap}. Tap one to check it.</p>
           {maybe.map((item) => (
             <div className="skip-row" key={item.id}>
               <div className="row-actions">
@@ -293,11 +321,9 @@ export function Results({ record, onBack, onChange }: { record: ScanRecord; onBa
                 <strong>{item.title}</strong>
                 <p>{item.position}</p>
                 <p>
-                  {item.checked && quote.net != null
+                  {quote.net != null
                     ? `Net ${money(quote.net)} · ${item.priceSource === "estimate" ? "estimate, no comps" : `${item.compsCount} comps`}`
-                    : item.guessSoldPrice != null
-                      ? `Not checked · guess ${money(item.guessSoldPrice)}`
-                      : "Not checked"}
+                    : "Checked, no price"}
                 </p>
               </div>
             );

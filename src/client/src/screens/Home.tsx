@@ -25,13 +25,19 @@ export function Home({
   settings,
   history,
   soldReady,
+  waking,
+  offline,
+  onRetry,
   onScan,
   onSettings,
   onOpen,
 }: {
   settings: Settings;
   history: ScanRecord[];
-  soldReady: boolean;
+  soldReady: boolean | null;
+  waking: boolean;
+  offline: string;
+  onRetry: () => void;
   onScan: (mode: Mode) => void;
   onSettings: () => void;
   onOpen: (record: ScanRecord) => void;
@@ -46,13 +52,22 @@ export function Home({
         </button>
       </header>
       <p className="tagline">Net {bar} or leave it.</p>
-      {!soldReady ? (
+      {waking ? <p className="banner">Waking up server…</p> : null}
+      {offline ? (
+        <>
+          <p className="banner bad">{offline}</p>
+          <button className="button ghost" type="button" onClick={onRetry}>
+            Try the server again
+          </button>
+        </>
+      ) : null}
+      {soldReady === false ? (
         <p className="warn">No sold-comps key yet. Prices that aren't from eBay sales will say estimate, no comps.</p>
       ) : null}
       <div className="stack">
         <button className="button choice" type="button" onClick={() => onScan("shelf")}>
           Scan a shelf
-          <small>Books, CDs, tapes, clothes, decor</small>
+          <small>Books, CDs, clothes. Top 5 sold lookups.</small>
         </button>
         <button className="button secondary choice" type="button" onClick={() => onScan("item")}>
           Check one item

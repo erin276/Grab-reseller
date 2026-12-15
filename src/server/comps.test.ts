@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { mapSoldCompsResponse } from "./comps";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getSoldComps, mapSoldCompsResponse } from "./comps";
 
 describe("mapSoldCompsResponse", () => {
   it("uses the median of clean sales and keeps four listing cards at most", () => {
@@ -45,5 +45,41 @@ describe("mapSoldCompsResponse", () => {
     expect(bundle.comps.map((comp) => comp.title)).toEqual(["Kind of Blue CD", "Miles Davis Kind of Blue"]);
     expect(bundle.comps[0].shipping).toBe(0);
     expect(bundle.comps[1].shipping).toBeNull();
+  });
+});
+
+describe("getSoldComps cache", () => {
+  const previousKey = process.env.COMPSNIPER_API_KEY;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (previousKey == null) delete process.env.COMPSNIPER_API_KEY;
+    else process.env.COMPSNIPER_API_KEY = previousKey;
+  });
+
+  it("does not spend another CompSniper request for the same keyword", async () => {
+    process.env.COMPSNIPER_API_KEY = "cs_test";
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        summary: { count: 8, median: 20, p25: 14, p75: 26, currency: "USD" },
+        matchQuality: "exact",
+        items: [
+          {
+            title: "Dune Frank Herbert paperback",
+            soldPrice: 20,
+            url: "https://www.ebay.com/itm/4242",
+            shippingType: "free",
+            endedAt: "2026-10-01",
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const first = await getSoldComps("cache probe dune herbert");
+    const second = await getSoldComps("Cache Probe Dune Herbert");
+    expect(first.provider).toBe("compsniper");
+    expect(first.median).toBe(20);
+    expect(second.median).toBe(20);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

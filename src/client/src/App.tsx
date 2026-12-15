@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { sanitizeSettings, type Settings } from "../../shared/defaults";
 import type { Health } from "../../shared/health";
+import { SCAN_TIMEOUT_MS } from "../../shared/limits";
 import type { Mode } from "../../shared/types";
-import { ApiError, fetchHealth, getPassword, postScan, setPassword } from "./api";
+import { ApiError, fetchHealth, getPassword, postScan, setPassword, type ScanPhase } from "./api";
 import { shrinkDataUrl } from "./images";
 import { Capture, Scanning, type Photo } from "./screens/Capture";
 import { Home } from "./screens/Home";
@@ -16,7 +17,7 @@ type View = "home" | "capture" | "scanning" | "results" | "settings";
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState("");
-  const [booting, setBooting] = useState(true);
+  const [waking, setWaking] = useState(false);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const [history, setHistory] = useState<ScanRecord[]>(() => loadHistory());
@@ -27,11 +28,16 @@ export function App() {
   const [captureError, setCaptureError] = useState("");
   const [record, setRecord] = useState<ScanRecord | null>(null);
   const [seconds, setSeconds] = useState(0);
+  const [phase, setPhase] = useState<"waking" | ScanPhase>("reading");
   const started = useRef(0);
   const abort = useRef<AbortController | null>(null);
   const manualCancel = useRef(false);
+  const healthFlight = useRef(false);
 
   async function refresh() {
+    if (healthFlight.current) return;
+    healthFlight.current = true;
+    const slow = window.setTimeout(() => setWaking(true), 1200);
     try {
       const next = await fetchHealth();
       setHealth(next);
@@ -40,12 +46,19 @@ export function App() {
     } catch (error) {
       setOffline(error instanceof Error ? error.message : "Can't reach the Grab server.");
     } finally {
-      setBooting(false);
+      healthFlight.current = false;
+      window.clearTimeout(slow);
+      setWaking(false);
     }
   }
 
   useEffect(() => {
     void refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
   useEffect(() => {
@@ -83,14 +96,16 @@ export function App() {
     manualCancel.current = false;
     const controller = new AbortController();
     abort.current = controller;
-    const kill = window.setTimeout(() => controller.abort(), 40_000);
+    const kill = window.setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
     started.current = Date.now();
     setSeconds(0);
+    setPhase(waking ? "waking" : "reading");
     setView("scanning");
     try {
       const result = await postScan(
         { mode, images: photos.map((photo) => photo.dataUrl), purchasePrice: price, settings },
         controller.signal,
+        (next) => setPhase(next),
       );
       const images = await Promise.all(photos.map((photo) => shrinkDataUrl(photo.dataUrl).catch(() => photo.dataUrl)));
       remember({ ...result, images });
@@ -106,7 +121,15 @@ export function App() {
         return;
       }
       const aborted = error instanceof Error && error.name === "AbortError";
-      setCaptureError(aborted ? "That took too long. Try one closer photo." : error instanceof Error ? error.message : "The scan didn't finish.");
+      setCaptureError(
+        aborted
+          ? mode === "shelf"
+            ? "That took too long. Try again — these photos are still here."
+            : "That took too long. Try again, or use one closer photo."
+          : error instanceof Error
+            ? error.message
+            : "The scan didn't finish.",
+      );
       setView("capture");
     } finally {
       window.clearTimeout(kill);
@@ -114,24 +137,6 @@ export function App() {
     }
   }
 
-  if (booting) {
-    return (
-      <div className="app">
-        <p className="status">Opening Grab…</p>
-      </div>
-    );
-  }
-  if (offline && !health) {
-    return (
-      <div className="app">
-        <h1 className="brand">Grab</h1>
-        <p className="banner bad">{offline}</p>
-        <button className="button" type="button" onClick={() => { setBooting(true); void refresh(); }}>
-          Try again
-        </button>
-      </div>
-    );
-  }
   if (needsPassword) {
     return (
       <PasswordGate
@@ -142,7 +147,7 @@ export function App() {
       />
     );
   }
-  if (health && !health.vision.configured) return <Setup health={health} onRetry={() => { setBooting(true); void refresh(); }} />;
+  if (health && !health.vision.configured) return <Setup health={health} onRetry={() => void refresh()} />;
 
   if (view === "settings") {
     return (
@@ -162,6 +167,7 @@ export function App() {
     return (
       <Scanning
         mode={mode}
+        phase={phase}
         seconds={seconds}
         onCancel={() => {
           manualCancel.current = true;
@@ -180,6 +186,7 @@ export function App() {
         error={captureError}
         busy={false}
         threshold={settings.threshold}
+        waking={waking}
         onBack={() => setView("home")}
         onPhotos={setPhotos}
         onPrice={setPrice}
@@ -207,7 +214,10 @@ export function App() {
     <Home
       settings={settings}
       history={history}
-      soldReady={Boolean(health?.sold.keyConfigured)}
+      soldReady={health ? Boolean(health.sold.keyConfigured) : null}
+      waking={waking}
+      offline={offline}
+      onRetry={() => void refresh()}
       onScan={openCapture}
       onSettings={() => setView("settings")}
       onOpen={(next) => {

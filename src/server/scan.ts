@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { normalizeCategory } from "../shared/categories";
 import { sanitizeMoney, sanitizeSettings, type Settings } from "../shared/defaults";
+import { SHELF_COMP_CAP } from "../shared/limits";
 import { ebayActiveUrl, ebaySoldUrl, etsyUrl, poshmarkUrl } from "../shared/markets";
 import { shortKeyword, tightenQuery } from "../shared/money";
 import { assessConfidence, pricingBasis } from "../shared/profit";
@@ -39,9 +40,10 @@ function shell(draft: DraftItem, id: string, purchasePrice: number, settings: Se
     priceBasis: "median",
     shippingCost: settings.shipping[draft.category] ?? settings.shipping.other,
     confidence: "low",
-    confidenceNote: "Not checked",
+    confidenceNote: draft.needsCloser ? "Get closer to read the title or brand" : "Not checked",
     checked: false,
     couldClear: draft.couldClear,
+    needsCloser: draft.needsCloser,
     ebaySoldUrl: ebaySoldUrl(searchQuery),
     ebayActiveUrl: ebayActiveUrl(searchQuery),
     poshmarkUrl: poshmarkUrl(searchQuery),
@@ -74,6 +76,23 @@ function applyComps(item: ResultItem, bundle: CompsBundle): ResultItem {
   };
 }
 
+type Rankable = { searchQuery: string; guessSoldPrice: number | null; needsCloser?: boolean };
+
+/**
+ * Shelf comps are not gated on the model's couldClear flag. In the store that
+ * flag stayed false for every spine, so a scan could name 8–10 items and check
+ * none of them. Rank by the model's sold-price guess and look up the top few.
+ */
+export function selectForComps<T extends Rankable>(mode: Mode, items: T[], cap = SHELF_COMP_CAP): T[] {
+  if (mode === "item") return items.slice(0, 1);
+  return items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => !item.needsCloser && item.searchQuery.trim().length >= 2 && !/^unreadable\b/i.test(item.searchQuery))
+    .sort((a, b) => (b.item.guessSoldPrice ?? 0) - (a.item.guessSoldPrice ?? 0) || a.index - b.index)
+    .slice(0, cap)
+    .map(({ item }) => item);
+}
+
 function soldProviderOf(items: ResultItem[]): CompsProvider | "mixed" {
   const providers = new Set(items.filter((item) => item.checked).map((item) => item.compsProvider).filter((provider) => provider !== "none"));
   if (providers.size > 1) return "mixed";
@@ -85,26 +104,26 @@ export async function runScan(input: {
   images: InImage[];
   purchasePrice: number;
   settings: Settings;
+  signal?: AbortSignal;
+  onProgress?: (phase: "reading" | "comps") => void | Promise<void>;
 }): Promise<ScanResponse> {
   const started = Date.now();
   const settings = sanitizeSettings(input.settings);
   const purchasePrice = sanitizeMoney(input.purchasePrice, settings.defaultPurchasePrice);
+  const compCap = input.mode === "shelf" ? SHELF_COMP_CAP : 1;
+  await input.onProgress?.("reading");
   const visionStarted = Date.now();
-  const drafts = await identifyItems(input.mode, input.images, settings, purchasePrice);
+  const drafts = await identifyItems(input.mode, input.images, settings, purchasePrice, input.signal);
   const visionMs = Date.now() - visionStarted;
   const base = drafts.map((draft, index) => shell(draft, `i${index + 1}`, purchasePrice, settings));
-  const toCheck =
-    input.mode === "item"
-      ? base.slice(0, 1)
-      : base
-          .filter((item) => item.couldClear)
-          .sort((a, b) => (b.guessSoldPrice ?? 0) - (a.guessSoldPrice ?? 0))
-          .slice(0, 8);
+  const toCheck = selectForComps(input.mode, base, compCap);
   const checkIds = new Set(toCheck.map((item) => item.id));
   const compsStarted = Date.now();
   const bundles = new Map<string, CompsBundle>();
+  if (toCheck.length) await input.onProgress?.("comps");
   await Promise.all(
     toCheck.map(async (item) => {
+      if (input.signal?.aborted) return;
       bundles.set(item.id, await getSoldComps(item.searchQuery));
     }),
   );
@@ -118,7 +137,7 @@ export async function runScan(input: {
   if (!items.length) {
     warning =
       input.mode === "shelf"
-        ? "Couldn't read individual items. Move closer so titles or labels fill the frame."
+        ? "No titles or brands came through. Try these photos again, or shoot one section of the shelf."
         : "Couldn't pick out the item. Get the label in the frame and try again.";
   } else if (checked.length > 0 && checked.every((item) => item.priceSource === "estimate")) {
     const noted = [...bundles.values()].find((bundle) => bundle.warning)?.warning;
@@ -133,6 +152,8 @@ export async function runScan(input: {
       images: input.images.length,
       items: items.length,
       checked: checked.length,
+      compCap,
+      closer: items.filter((item) => item.needsCloser).length,
       visionMs,
       compsMs,
       elapsedMs,
@@ -150,6 +171,7 @@ export async function runScan(input: {
     items,
     warning,
     soldProvider: soldProviderOf(items),
+    compCap,
   };
 }
 
@@ -170,6 +192,7 @@ export async function runQuote(body: QuoteRequest): Promise<ResultItem> {
     imageIndex: Number(source?.imageIndex) || 0,
     box: source?.box ?? null,
     couldClear: true,
+    needsCloser: false,
     guessSoldPrice: typeof source?.guessSoldPrice === "number" ? source.guessSoldPrice : null,
     why: String(source?.why || ""),
     matchTokens: Array.isArray(source?.matchTokens) ? source.matchTokens.map((token) => String(token)).slice(0, 6) : [],

@@ -177,7 +177,10 @@ export function getSoldComps(query: string): Promise<CompsBundle> {
   const cacheKey = cleaned.toLowerCase();
   if (!cacheKey) return Promise.resolve(emptyBundle(null));
   const hit = cache.get(cacheKey);
-  if (hit && hit.exp > Date.now()) return Promise.resolve(hit.bundle);
+  if (hit && hit.exp > Date.now()) {
+    console.log(JSON.stringify({ event: "comps_cache", query: cacheKey }));
+    return Promise.resolve(hit.bundle);
+  }
   const pending = inflight.get(cacheKey);
   if (pending) return pending;
   const promise = loadComps(cleaned, cacheKey).finally(() => inflight.delete(cacheKey));

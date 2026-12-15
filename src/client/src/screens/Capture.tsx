@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { SHELF_COMP_CAP } from "../../../shared/limits";
 import { money } from "../../../shared/money";
 import type { Mode } from "../../../shared/types";
 import { compressImage, MAX_PHOTO_EDGE } from "../images";
@@ -14,6 +15,7 @@ export function Capture({
   error,
   busy,
   threshold,
+  waking,
   onBack,
   onPhotos,
   onPrice,
@@ -25,6 +27,7 @@ export function Capture({
   error: string;
   busy: boolean;
   threshold: number;
+  waking: boolean;
   onBack: () => void;
   onPhotos: (photos: Photo[]) => void;
   onPrice: (price: number) => void;
@@ -65,11 +68,17 @@ export function Capture({
         <p className="eyebrow">{mode === "shelf" ? "Shelf" : "One item"}</p>
       </header>
       <h1>{mode === "shelf" ? "What's on the shelf?" : "One item"}</h1>
+      {waking ? <p className="banner">Waking up server…</p> : null}
       <p className="help">
         {mode === "shelf"
-          ? "One wide photo is enough. Add another if the rack is long. Up to 4."
+          ? "One wide photo is enough. Add another if the rack is long. Up to 4. Photos are shrunk before they upload."
           : "Photograph the whole item, then the brand, size, and material label."}
       </p>
+      {mode === "shelf" ? (
+        <p className="help">
+          Sold prices are checked for the {SHELF_COMP_CAP} most promising items. A repeat of the same item uses a saved price and does not spend another lookup.
+        </p>
+      ) : null}
       {error || localError ? <p className="banner bad">{error || localError}</p> : null}
       <div className="stack">
         <button className="button" type="button" onClick={() => camera.current?.click()} disabled={photos.length >= 4 || adding}>
@@ -147,27 +156,56 @@ export function Capture({
       ) : null}
       <p className="help">You can change one item's price after the results come back.</p>
       <button className="button" type="button" disabled={!photos.length || busy || adding} onClick={onSubmit} style={{ marginTop: 8 }}>
-        {busy || adding ? "Working…" : mode === "shelf" ? "See what to grab" : `Can I net ${bar}+?`}
+        {busy || adding ? "Working…" : error && photos.length ? "Try again" : mode === "shelf" ? "See what to grab" : `Can I net ${bar}+?`}
       </button>
+      {error && photos.length ? <p className="help">Uses the same photos.</p> : null}
     </div>
   );
 }
 
 export function Scanning({
   mode,
+  phase,
   seconds,
   onCancel,
 }: {
   mode: Mode;
+  phase: "waking" | "reading" | "comps";
   seconds: number;
   onCancel: () => void;
 }) {
+  const title =
+    phase === "waking"
+      ? "Waking up server…"
+      : phase === "comps"
+        ? mode === "shelf"
+          ? "Checking comps…"
+          : "Checking sold prices…"
+        : mode === "shelf"
+          ? "Reading shelf…"
+          : "Reading the label…";
+  const detail =
+    phase === "waking"
+      ? "The server was asleep. Your photos stay here."
+      : phase === "comps"
+        ? mode === "shelf"
+          ? `Sold prices for the top ${SHELF_COMP_CAP}. A saved price does not use another lookup.`
+          : "Looking up what this sold for."
+        : mode === "shelf"
+          ? "Naming books, movies, games, and brands."
+          : "Reading the brand, size, and material.";
   return (
     <div className="app center-copy">
       <p className="eyebrow">{mode === "shelf" ? "Shelf scan" : "One item"}</p>
-      <h1>{seconds < 6 ? "Reading the photo" : "Checking sold prices"}</h1>
+      <ol className="phases">
+        <li className={phase === "reading" ? "now" : phase === "comps" ? "done" : ""}>
+          {mode === "shelf" ? "Reading shelf…" : "Reading the label…"}
+        </li>
+        <li className={phase === "comps" ? "now" : ""}>{mode === "shelf" ? "Checking comps…" : "Checking sold prices…"}</li>
+      </ol>
+      <h1>{title}</h1>
       <p className="seconds">{seconds}s</p>
-      <p>{seconds >= 12 ? "Still working. A crowded shelf takes a little longer." : "Sold prices start as soon as the items are named."}</p>
+      <p>{detail}</p>
       <button className="button ghost" type="button" onClick={onCancel}>
         Cancel
       </button>

@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { stream } from "hono/streaming";
 import { sanitizeMoney, sanitizeSettings } from "../shared/defaults";
 import type { MarketName, Mode, QuoteRequest } from "../shared/types";
 import { fetchMarket } from "./competition";
@@ -67,13 +68,35 @@ app.post("/api/scan", async (c) => {
   const body = (await c.req.json()) as { mode?: Mode; images?: unknown; purchasePrice?: unknown; settings?: unknown };
   const mode = body.mode === "item" ? "item" : body.mode === "shelf" ? "shelf" : null;
   if (!mode) throw new UserFacingError("Choose a shelf scan or a single item.", 400);
-  const result = await runScan({
-    mode,
-    images: imagesFrom(body.images),
-    purchasePrice: sanitizeMoney(body.purchasePrice, 0),
-    settings: sanitizeSettings(body.settings),
+  const images = imagesFrom(body.images);
+  const purchasePrice = sanitizeMoney(body.purchasePrice, 0);
+  const settings = sanitizeSettings(body.settings);
+  c.header("Content-Type", "application/x-ndjson; charset=utf-8");
+  c.header("Cache-Control", "no-cache, no-transform");
+  c.header("X-Accel-Buffering", "no");
+  return stream(c, async (output) => {
+    const write = async (value: unknown) => {
+      await output.write(`${JSON.stringify(value)}\n`);
+    };
+    try {
+      const result = await runScan({
+        mode,
+        images,
+        purchasePrice,
+        settings,
+        signal: c.req.raw.signal,
+        onProgress: (phase) => write({ phase }),
+      });
+      await write({ phase: "done", result });
+    } catch (error) {
+      if (error instanceof UserFacingError) {
+        await write({ error: "scan", message: error.message });
+        return;
+      }
+      console.error(error);
+      await write({ error: "scan", message: "Something went wrong. Try the photo again." });
+    }
   });
-  return c.json(result);
 });
 
 app.post("/api/quote", async (c) => {

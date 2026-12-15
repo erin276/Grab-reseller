@@ -51,6 +51,8 @@ export type ResultItem = {
   confidenceNote: string;
   checked: boolean;
   couldClear: boolean;
+  /** The shelf photo shows this piece, but the title or brand could not be read. */
+  needsCloser?: boolean;
   ebaySoldUrl: string;
   ebayActiveUrl: string;
   poshmarkUrl: string;
@@ -69,6 +71,8 @@ export type ScanResponse = {
   items: ResultItem[];
   warning: string | null;
   soldProvider: CompsProvider | "mixed";
+  /** Sold lookups this scan was allowed to start. Shelf scans use the shared cap. */
+  compCap?: number;
 };
 
 export type MarketStatus = "ok" | "unavailable" | "unconfigured";

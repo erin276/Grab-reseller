@@ -58,11 +58,11 @@ A grab sorts comp-backed items by net, then estimates. An estimate never outrank
 
 ## Why it's fast
 
-Target is roughly 10–20 seconds in the store.
+Target is roughly 10–20 seconds in the store. The phone waits up to 90 seconds if vision is slow, and shows "Reading shelf…" then "Checking comps…" while it works.
 
-1. The phone shrinks photos (longest edge 2048px for a shelf, 1800px for one item, JPEG) before upload.
-2. One vision call names every readable item. It does not research them one by one.
-3. Sold comps run only for items the model thinks can clear the bar, at most 8, in parallel. Each CompSniper call asks for 30 sales and gives up after about 12 seconds. A shelf of paperbacks can come back without those calls.
+1. The phone shrinks photos to a 1600px long edge, JPEG quality about 0.8, before upload.
+2. One vision call names every readable item across the photos. It does not research them one by one.
+3. Sold comps run for the 5 items with the highest likely sold price, in parallel. The model's "might clear" flag does not block a lookup. Each CompSniper call asks for 30 sales and gives up after about 12 seconds. A repeat of the same keyword uses the 10-minute cache and does not spend another request.
 4. The grab list, including the four sold comps, is returned in that response.
 5. eBay, Poshmark, and Etsy counts load afterward, and only for recommended items (plus every single-item check). Each CompSniper lookup is another request. A slow source becomes "unavailable" and the others still fill in.
 
@@ -84,7 +84,7 @@ Grab asks for sold prices in this order:
 3. The public eBay sold-search page, which many cloud hosts block.
 4. The vision model's price, labeled **estimate, no comps**, with the eBay sold search still one tap away.
 
-Keywords stay short: brand plus model, or title plus author or artist. Extra words remove matches. At most 8 items per scan are checked, so a full shelf costs at most 8 CompSniper requests. The free plan is **100 requests a month**. Starter is **$9 for 2,000**. Growth is **$29 for 10,000**. Failed requests are not charged. Active-listing lookups are separate requests and run only for grabs and single-item checks. Results are cached for 10 minutes.
+Keywords stay short: brand plus model, or title plus author or artist. Extra words remove matches. A shelf scan checks at most **5** items, the ones most likely to be worth money, so a full shelf costs at most 5 CompSniper requests. The free plan is **100 requests a month**. Starter is **$9 for 2,000**. Growth is **$29 for 10,000**. Failed requests are not charged. Active-listing lookups are separate requests and run only for grabs and single-item checks. Results are cached for 10 minutes, and a repeated keyword does not spend another request.
 
 Photo search (`POST /v1/scrape/image`) can identify an item from a picture and return sold comps in one call. It costs 2 requests and is a possible future for single-item mode. Grab does not use it yet. The shelf scan still names items with the vision model, then looks up short keywords.
 
@@ -106,7 +106,7 @@ Copy `.env.example` to `.env`. Restart the server after changing it. If the visi
 
 | Variable | Required | Where to get it |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | One of the two vision keys | [Google AI Studio](https://aistudio.google.com/apikey). Model defaults to `gemini-3.5-flash-lite` (`GEMINI_MODEL` overrides). |
+| `GEMINI_API_KEY` | One of the two vision keys | [Google AI Studio](https://aistudio.google.com/apikey). Model defaults to `gemini-3.5-flash-lite` (`GEMINI_MODEL` overrides). If that model returns 503, Grab retries with backoff and then calls `gemini-3.6-flash` (`GEMINI_FALLBACK_MODEL` overrides). |
 | `OPENAI_API_KEY` | One of the two vision keys | [OpenAI API keys](https://platform.openai.com/api-keys). Model defaults to `gpt-4.1-mini` (`OPENAI_VISION_MODEL` overrides). |
 | `VISION_PROVIDER` | No | `gemini` or `openai` if both keys are set. Gemini is the default. |
 | `COMPSNIPER_API_KEY` | Strongly recommended | [CompSniper](https://compsniper.com). Keys start with `cs_`. Free plan 100 requests a month, Starter $9 for 2,000, Growth $29 for 10,000. |
@@ -144,7 +144,7 @@ Deploy with HTTPS (below), open the site in Safari, tap Share, then **Add to Hom
 
 ## Deploy
 
-The scan can take 10–20 seconds, so use a normal Node host, not a 10-second serverless limit.
+A shelf scan can take up to about 90 seconds when the vision service is slow, so use a normal Node host, not a 10-second serverless limit. The phone and the server share that budget. Opening the app pings `/api/health` so a free-plan cold start can finish while the photo is framed.
 
 The container listens on `8787` and serves the built PWA plus the API. Set the environment variables in the host's dashboard. Do not bake `.env` into the image.
 
